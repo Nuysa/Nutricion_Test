@@ -96,9 +96,12 @@ export function useMedicalHistory(patientId: string) {
             });
 
             const {
-                front_photo_url, side_photo_1_url, side_photo_2_url, back_photo_url,
                 dairy_photos, supplement_photos, ...persistenceData
             } = dataToSave;
+            if (persistenceData.front_photo_url !== undefined) persistenceData.photo_front_url = persistenceData.front_photo_url;
+            if (persistenceData.side_photo_1_url !== undefined) persistenceData.photo_side1_url = persistenceData.side_photo_1_url;
+            if (persistenceData.side_photo_2_url !== undefined) persistenceData.photo_side2_url = persistenceData.side_photo_2_url;
+            if (persistenceData.back_photo_url !== undefined) persistenceData.photo_back_url = persistenceData.back_photo_url;
 
             const { error } = await supabase
                 .from("patient_medical_histories")

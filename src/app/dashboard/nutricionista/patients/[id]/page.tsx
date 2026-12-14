@@ -193,58 +193,58 @@ export default function PatientDetailPage() {
                 .select("*")
                 .eq("patient_id", patientId)
                 .order("created_at", { ascending: false });
-            
+
+            const cleanUrl = (v: any): string | null => (typeof v === 'string' && v.trim().length > 0 ? v.trim() : null);
+
             let mappedHistory: any[] = [];
             if (medHists && medHists.length > 0) {
                 mappedHistory = medHists
-                    .filter(h => h.photo_front_url || h.photo_side1_url || h.photo_side2_url || h.photo_back_url)
-                    .map(h => ({
-                        date: h.created_at.split('T')[0],
+                    .map((h: any) => ({
+                        date: (h.created_at || h.updated_at || new Date().toISOString()).split('T')[0],
                         photos: {
-                            1: h.photo_front_url,
-                            2: h.photo_side1_url,
-                            3: h.photo_side2_url,
-                            4: h.photo_back_url
+                            1: cleanUrl(h.photo_front_url) || cleanUrl(h.front_photo_url),
+                            2: cleanUrl(h.photo_side1_url) || cleanUrl(h.side_photo_1_url),
+                            3: cleanUrl(h.photo_side2_url) || cleanUrl(h.side_photo_2_url),
+                            4: cleanUrl(h.photo_back_url) || cleanUrl(h.back_photo_url)
                         }
-                    }));
+                    }))
+                    .filter((h: any) => h.photos[1] || h.photos[2] || h.photos[3] || h.photos[4]);
             }
-            
-            const getExtra = (r: any) => (typeof r.extra_data === 'string' ? JSON.parse(r.extra_data) : (r.extra_data || {}));
+
+            const getExtra = (r: any) => {
+                if (!r?.extra_data) return {};
+                if (typeof r.extra_data === 'string') {
+                    try { return JSON.parse(r.extra_data); } catch { return {}; }
+                }
+                return r.extra_data;
+            };
+
             const mappedRecords = (hData || [])
-                .filter((r: any) => {
-                    const ex = getExtra(r);
-                    return ex.photo_front_url || ex.PHOTO_FRONT_URL || 
-                           ex.photo_side1_url || ex.PHOTO_SIDE1_URL || 
-                           ex.photo_side2_url || ex.PHOTO_SIDE2_URL || 
-                           ex.photo_back_url || ex.PHOTO_BACK_URL;
-                })
                 .map((r: any) => {
                     const ex = getExtra(r);
                     return {
                         date: r.date,
                         photos: {
-                            1: ex.PHOTO_FRONT_URL || ex.photo_front_url || null,
-                            2: ex.PHOTO_SIDE1_URL || ex.photo_side1_url || null,
-                            3: ex.PHOTO_SIDE2_URL || ex.photo_side2_url || null,
-                            4: ex.PHOTO_BACK_URL || ex.photo_back_url || null
+                            1: cleanUrl(ex.PHOTO_FRONT_URL) || cleanUrl(ex.photo_front_url) || cleanUrl(ex.FRONT_PHOTO_URL) || cleanUrl(ex.front_photo_url),
+                            2: cleanUrl(ex.PHOTO_SIDE1_URL) || cleanUrl(ex.photo_side1_url) || cleanUrl(ex.SIDE_PHOTO_1_URL) || cleanUrl(ex.side_photo_1_url),
+                            3: cleanUrl(ex.PHOTO_SIDE2_URL) || cleanUrl(ex.photo_side2_url) || cleanUrl(ex.SIDE_PHOTO_2_URL) || cleanUrl(ex.side_photo_2_url),
+                            4: cleanUrl(ex.PHOTO_BACK_URL) || cleanUrl(ex.photo_back_url) || cleanUrl(ex.BACK_PHOTO_URL) || cleanUrl(ex.back_photo_url)
                         }
                     };
-                });
+                })
+                .filter((r: any) => r.photos[1] || r.photos[2] || r.photos[3] || r.photos[4]);
 
-            // Consolidación Robusta de Fotos (1:1 con mediciones)
-            const photoMap = new Map();
+            // Consolidación Robusta de Fotos (sin perder fechas del historial médico)
+            const photoMap = new Map<string, { 1: string | null; 2: string | null; 3: string | null; 4: string | null }>();
 
-            // 1. Cargar fotos del Historial Clínico (Perfil) - Base inicial
             (mappedHistory || []).forEach(h => {
                 const dateKey = h.date.split('T')[0];
                 photoMap.set(dateKey, { ...h.photos });
             });
 
-            // 2. Cargar fotos de las Mediciones (Overwrite o Merge)
             (mappedRecords || []).forEach(r => {
                 const dateKey = r.date.split('T')[0];
-                const existing = photoMap.get(dateKey) || {};
-                // Combinamos priorizando las fotos de la medición (que son más específicas)
+                const existing = photoMap.get(dateKey) || { 1: null, 2: null, 3: null, 4: null };
                 photoMap.set(dateKey, {
                     1: r.photos[1] || existing[1] || null,
                     2: r.photos[2] || existing[2] || null,
@@ -253,24 +253,21 @@ export default function PatientDetailPage() {
                 });
             });
 
-            // 3. Crear el historial final basado en las mediciones
-            // Si el paciente tiene mediciones, cada medición DEBE tener su grupo de fotos (fusionado con perfil)
-            const finalHistory = (hData || [])
-                .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-                .map(record => {
-                    const dateKey = record.date.split('T')[0];
-                    return {
-                        date: record.date,
-                        photos: photoMap.get(dateKey) || { 1: null, 2: null, 3: null, 4: null }
-                    };
-                });
+            // Incluir todas las fechas de mediciones Y todas las fechas con fotos del historial médico
+            const allDates = new Set<string>();
+            (hData || []).forEach((record: any) => {
+                if (record?.date) allDates.add(record.date.split('T')[0]);
+            });
+            photoMap.forEach((_, dateKey) => allDates.add(dateKey));
 
-            // Fallback: si no hay mediciones pero hay fotos de perfil, mostrar el perfil
-            const resultHistory = (finalHistory.length === 0 && mappedHistory.length > 0) 
-                ? mappedHistory 
-                : finalHistory;
+            const resultHistory = Array.from(allDates)
+                .map(dateKey => ({
+                    date: dateKey,
+                    photos: photoMap.get(dateKey) || { 1: null, 2: null, 3: null, 4: null }
+                }))
+                .sort((a, b) => new Date(a.date + 'T12:00:00').getTime() - new Date(b.date + 'T12:00:00').getTime());
 
-            setPhotoHistory([...resultHistory].sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime()));
+            setPhotoHistory(resultHistory);
 
             // Fetch appointments
             const { data: allApts } = await supabase
