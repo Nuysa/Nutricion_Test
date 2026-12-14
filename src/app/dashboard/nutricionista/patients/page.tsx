@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
-import { Search, ArrowUpRight, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Video, MapPin, Save, Clock } from "lucide-react";
+import { Search, ArrowUpRight, Calendar as CalendarIcon, ChevronLeft, ChevronRight, Video, MapPin, Save, Clock, Pencil } from "lucide-react";
 import Link from "next/link";
 import { cn } from "@/lib/utils";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter, DialogDescription } from "@/components/ui/dialog";
@@ -70,7 +70,7 @@ export default function PatientsPage() {
             // 2. Obtener la siguiente cita para cada paciente
             const { data: upcomingAppts } = await supabase
                 .from("appointments")
-                .select("patient_id, appointment_date, start_time, status")
+                .select("id, patient_id, appointment_date, start_time, status, modality")
                 .eq("nutritionist_id", profile.id)
                 .eq("status", "programada")
                 .gte("appointment_date", new Date().toISOString().split('T')[0])
@@ -119,6 +119,7 @@ export default function PatientsPage() {
                         lastVisit: "Por programar",
                         nextVisit: nextVisitStr,
                         nextVisitStatus: nextAppt?.status || "",
+                        nextAppt: nextAppt || null,
                         currentMediciones: recordCountByPatient[p.id] || 0,
                         totalRecords: recordCountByPatient[p.id] || 0,
                         totalMediciones: 4,
@@ -273,6 +274,29 @@ export default function PatientsPage() {
         setIsEditDialogOpen(true);
     };
 
+    const handleEditNextVisit = (patient: any) => {
+        if (!patient.nextAppt) {
+            handleOpenSchedule(patient);
+            return;
+        }
+        const appt = patient.nextAppt;
+        const apptDate = new Date(appt.appointment_date + 'T12:00:00');
+        setEditingAppt({
+            id: appt.id,
+            patient: patient.name,
+            patientId: patient.id
+        });
+        setEditValues({
+            date: appt.appointment_date,
+            time: (appt.start_time || "09:00").substring(0, 5),
+            type: appt.modality === 'presencial' ? 'in-person' : 'virtual',
+            status: appt.status || 'programada'
+        });
+        setViewMonth(apptDate.getMonth());
+        setViewYear(apptDate.getFullYear());
+        setIsEditDialogOpen(true);
+    };
+
     const handleSaveSchedule = async () => {
         if (!editingAppt || !editValues.time) {
             toast({ title: "Error", description: "Selecciona una hora para la cita", variant: "destructive" });
@@ -310,22 +334,41 @@ export default function PatientsPage() {
                 }
             }
 
-            const { error } = await supabase.from("appointments").insert({
-                patient_id: editingAppt.patientId,
-                nutritionist_id: profile.id,
-                scheduled_by: profile.id,
-                modality: editValues.type === 'in-person' ? 'presencial' : 'virtual',
-                appointment_date: editValues.date,
-                start_time: startTime,
-                end_time: endTime,
-                status: editValues.status
-            });
+            const isEditingExisting = Boolean(editingAppt.id && editingAppt.id !== 'new');
 
-            if (error) throw error;
+            if (isEditingExisting) {
+                const { error } = await supabase
+                    .from("appointments")
+                    .update({
+                        modality: editValues.type === 'in-person' ? 'presencial' : 'virtual',
+                        appointment_date: editValues.date,
+                        start_time: startTime,
+                        end_time: endTime,
+                        status: editValues.status
+                    })
+                    .eq("id", editingAppt.id);
+
+                if (error) throw error;
+            } else {
+                const { error } = await supabase.from("appointments").insert({
+                    patient_id: editingAppt.patientId,
+                    nutritionist_id: profile.id,
+                    scheduled_by: profile.id,
+                    modality: editValues.type === 'in-person' ? 'presencial' : 'virtual',
+                    appointment_date: editValues.date,
+                    start_time: startTime,
+                    end_time: endTime,
+                    status: editValues.status
+                });
+
+                if (error) throw error;
+            }
 
             toast({
-                title: "Cita guardada",
-                description: `Cita registrada para ${editingAppt.patient} el ${editValues.date} a las ${editValues.time}.`,
+                title: isEditingExisting ? "Cita actualizada" : "Cita guardada",
+                description: isEditingExisting
+                    ? `Próxima visita de ${editingAppt.patient} actualizada al ${editValues.date} a las ${editValues.time}.`
+                    : `Cita registrada para ${editingAppt.patient} el ${editValues.date} a las ${editValues.time}.`,
                 variant: "success",
             });
 
@@ -334,6 +377,7 @@ export default function PatientsPage() {
             syncChannel.close();
 
             setIsEditDialogOpen(false);
+            loadPatients();
             loadSupabaseData();
         } catch (err: any) {
             console.error("Error saving appointment:", err);
@@ -506,14 +550,32 @@ export default function PatientsPage() {
                                         </td>
                                         <td className="py-4 sm:py-6 px-3 sm:px-4 hidden lg:table-cell">
                                             {patient.nextVisit === "Sin programar" ? (
-                                                <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest leading-none bg-white/5 px-3 py-1.5 rounded-lg border border-white/5 opacity-50">
-                                                    {patient.nextVisit}
-                                                </span>
-                                            ) : (
-                                                <div className="flex flex-col gap-1.5">
-                                                    <span className="text-[10px] font-black text-nutrition-400 uppercase tracking-widest leading-none bg-nutrition-500/10 px-3 py-2 rounded-lg border border-nutrition-500/20 w-fit">
+                                                patient.subscription === "No Plan" || !patient.subscription || patient.subscription.toLowerCase().includes("sin plan") ? (
+                                                    <span className="text-[9px] font-black text-slate-500 uppercase tracking-widest leading-none bg-white/5 px-3 py-1.5 rounded-lg border border-white/5 opacity-50">
                                                         {patient.nextVisit}
                                                     </span>
+                                                ) : (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleOpenSchedule(patient)}
+                                                        title="Programar próxima visita"
+                                                        className="inline-flex items-center gap-1.5 text-[9px] font-black text-slate-400 hover:text-white uppercase tracking-widest leading-none bg-white/5 hover:bg-white/10 px-3 py-1.5 rounded-lg border border-white/5 hover:border-white/15 transition-all cursor-pointer opacity-75 hover:opacity-100"
+                                                    >
+                                                        {patient.nextVisit}
+                                                        <Pencil className="h-2.5 w-2.5 opacity-60" />
+                                                    </button>
+                                                )
+                                            ) : (
+                                                <div className="flex flex-col gap-1.5">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => handleEditNextVisit(patient)}
+                                                        title="Editar fecha y hora de la próxima visita"
+                                                        className="group/visit inline-flex items-center gap-2 text-[10px] font-black text-nutrition-400 uppercase tracking-widest leading-none bg-nutrition-500/10 hover:bg-nutrition-500/20 px-3 py-2 rounded-lg border border-nutrition-500/20 hover:border-nutrition-500/50 w-fit transition-all cursor-pointer"
+                                                    >
+                                                        <span>{patient.nextVisit}</span>
+                                                        <Pencil className="h-3 w-3 shrink-0 opacity-70 group-hover/visit:opacity-100 transition-opacity" />
+                                                    </button>
                                                     <span className="text-[8px] font-black text-slate-500 uppercase tracking-[0.1em] ml-1 flex items-center gap-1.5">
                                                         <div className="h-1.5 w-1.5 rounded-full bg-blue-500 shadow-[0_0_5px_rgba(59,130,246,0.5)]" />
                                                         {patient.nextVisitStatus}
