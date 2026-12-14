@@ -85,6 +85,20 @@ export default function PatientsPage() {
                 }
             });
 
+            const patientIds = (assignedPatients || []).map((p: any) => p.id);
+            const recordCountByPatient: Record<string, number> = {};
+            if (patientIds.length > 0) {
+                const { data: weightRecords } = await supabase
+                    .from("weight_records")
+                    .select("patient_id")
+                    .in("patient_id", patientIds);
+                weightRecords?.forEach((rec: any) => {
+                    if (rec.patient_id) {
+                        recordCountByPatient[rec.patient_id] = (recordCountByPatient[rec.patient_id] || 0) + 1;
+                    }
+                });
+            }
+
             if (assignedPatients) {
                 setPatients(assignedPatients.map(p => {
                     const profileData = Array.isArray(p.profile) ? p.profile[0] : (p.profile || {});
@@ -105,7 +119,8 @@ export default function PatientsPage() {
                         lastVisit: "Por programar",
                         nextVisit: nextVisitStr,
                         nextVisitStatus: nextAppt?.status || "",
-                        currentMediciones: 0,
+                        currentMediciones: recordCountByPatient[p.id] || 0,
+                        totalRecords: recordCountByPatient[p.id] || 0,
                         totalMediciones: 4,
                         startDate: profileData.created_at ? new Date(profileData.created_at).toLocaleDateString() : "N/A",
                         profileId: profileData.id,
@@ -140,6 +155,9 @@ export default function PatientsPage() {
                 console.log("Realtime: Appointments table changed, refreshing everything...");
                 loadPatients();
                 loadSupabaseData();
+            })
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'weight_records' }, () => {
+                loadPatients();
             })
             .subscribe();
 
@@ -395,6 +413,7 @@ export default function PatientsPage() {
                             <thead>
                                 <tr className="border-b border-white/5 bg-white/[0.02]">
                                     <th className="text-left py-4 sm:py-6 px-3 sm:px-4 text-[9px] sm:text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">Paciente</th>
+                                    <th className="text-center py-4 sm:py-6 px-3 sm:px-4 text-[9px] sm:text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">Nro. de Registro</th>
                                     <th className="text-left py-4 sm:py-6 px-3 sm:px-4 text-[9px] sm:text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] hidden sm:table-cell">Fecha Inicio</th>
                                     <th className="text-left py-4 sm:py-6 px-3 sm:px-4 text-[9px] sm:text-[10px] font-black text-slate-500 uppercase tracking-[0.2em]">Estado</th>
                                     <th className="text-left py-4 sm:py-6 px-3 sm:px-4 text-[9px] sm:text-[10px] font-black text-slate-500 uppercase tracking-[0.2em] hidden md:table-cell">Suscripción</th>
@@ -418,6 +437,11 @@ export default function PatientsPage() {
                                                     <p className="text-xs sm:text-sm font-black text-white group-hover:text-nutrition-400 transition-colors uppercase tracking-tight">{patient.name}</p>
                                                 </div>
                                             </div>
+                                        </td>
+                                        <td className="py-4 sm:py-6 px-3 sm:px-4 text-center">
+                                            <Badge variant="outline" className="text-[10px] sm:text-xs font-black text-nutrition-400 border-nutrition-500/20 bg-nutrition-500/10 px-3 py-1 rounded-lg">
+                                                {patient.totalRecords}
+                                            </Badge>
                                         </td>
                                         <td className="py-4 sm:py-6 px-3 sm:px-4 hidden sm:table-cell">
                                             <Badge variant="outline" className="text-[10px] font-black text-slate-400 border-white/5 bg-white/5 px-3 py-1 rounded-lg uppercase">
