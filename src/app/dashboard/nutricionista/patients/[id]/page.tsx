@@ -941,7 +941,7 @@ export default function PatientDetailPage() {
                             
                             <CardContent className="p-4 sm:p-7 relative z-10 h-full flex flex-col justify-between">
                                 <div className={cn("text-[8px] sm:text-[10px] font-black uppercase mb-1 sm:mb-2 tracking-widest", titleClass)}>{card.title}</div>
-                                <div className="flex flex-col sm:flex-row sm:items-baseline gap-1 sm:gap-2">
+                                <div className="flex flex-col items-start gap-1.5 sm:gap-2">
                                     <span className={cn("text-2xl sm:text-4xl lg:text-5xl font-black tracking-tighter", textClass)}>
                                         {card.value}{card.unit}
                                     </span>

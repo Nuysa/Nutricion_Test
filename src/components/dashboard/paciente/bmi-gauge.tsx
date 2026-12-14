@@ -526,8 +526,8 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
                                             <Droplets className="h-5 w-5 text-sky-400" />
                                             <span>Hidratación Diaria</span>
                                         </div>
-                                        <div className="flex items-center gap-2.5 ml-auto">
-                                            <span className="text-[10px] font-black uppercase tracking-wider text-slate-300">
+                                        <div className="flex items-center gap-3 ml-auto">
+                                            <span className="text-xs sm:text-[13px] font-black uppercase tracking-wider text-slate-200">
                                                 Consume creatina
                                             </span>
                                             <button
@@ -537,7 +537,7 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
                                                 aria-label="Consume creatina"
                                                 onClick={handleToggleCreatine}
                                                 className={cn(
-                                                    "relative inline-flex h-6 w-14 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-400/40",
+                                                    "relative inline-flex h-8 w-[68px] shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-400/40",
                                                     consumesCreatine
                                                         ? "bg-sky-500 border-sky-400/50"
                                                         : "bg-slate-800 border-white/10"
@@ -545,20 +545,20 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
                                             >
                                                 <span
                                                     className={cn(
-                                                        "text-[9px] font-black uppercase tracking-tight transition-all duration-200 select-none",
+                                                        "text-[11px] font-black uppercase tracking-tight transition-all duration-200 select-none",
                                                         consumesCreatine
-                                                            ? "text-white pl-2 pr-6"
-                                                            : "text-slate-400 pl-6 pr-2"
+                                                            ? "text-white pl-3 pr-8"
+                                                            : "text-slate-300 pl-8 pr-2.5"
                                                     )}
                                                 >
                                                     {consumesCreatine ? "SÍ" : "NO"}
                                                 </span>
                                                 <span
                                                     className={cn(
-                                                        "pointer-events-none absolute top-0.5 rounded-full bg-white shadow transition-transform duration-200",
-                                                        consumesCreatine ? "translate-x-8" : "translate-x-0.5"
+                                                        "pointer-events-none absolute top-[3px] left-0 rounded-full bg-white shadow transition-transform duration-200",
+                                                        consumesCreatine ? "translate-x-[39px]" : "translate-x-[3px]"
                                                     )}
-                                                    style={{ width: "18px", height: "18px" }}
+                                                    style={{ width: "24px", height: "24px" }}
                                                 />
                                             </button>
                                         </div>
