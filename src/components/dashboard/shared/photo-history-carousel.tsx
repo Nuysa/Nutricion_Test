@@ -41,13 +41,9 @@ export function PhotoHistoryCarousel({ photoHistory }: PhotoHistoryCarouselProps
     const renderSessionColumn = (group: any, idx: number, isFirst: boolean) => (
         <div
             key={`${group.date}-${idx}`}
-            className={
-                isFirst
-                    ? `shrink-0 w-40 sm:w-64 space-y-4 sm:space-y-6 ${otherSessions.length > 0 ? "pr-4 sm:pr-6 border-r border-white/10" : ""}`
-                    : "flex-none w-40 sm:w-64 snap-start space-y-4 sm:space-y-6"
-            }
+            className="flex-none w-40 sm:w-64 snap-start space-y-4 sm:space-y-6"
         >
-            <div className="min-h-[48px] sm:min-h-[56px] flex flex-col items-center justify-end text-center pb-2 sm:pb-4 border-b border-white/10">
+            <div className="h-[64px] sm:h-[72px] flex flex-col items-center justify-end text-center pb-2 sm:pb-4 border-b border-white/10">
                 {isFirst && (
                     <span className="inline-block text-[8px] sm:text-[9px] font-black uppercase tracking-widest text-nutri-brand bg-nutri-brand/10 border border-nutri-brand/20 px-2 py-0.5 rounded-full mb-1">
                         1ª Sesión
@@ -125,7 +121,9 @@ export function PhotoHistoryCarousel({ photoHistory }: PhotoHistoryCarouselProps
                 </AccordionTrigger>
                 <AccordionContent className="pb-6 sm:pb-8 pt-2 sm:pt-4 px-0 sm:px-0">
                     <div className="flex items-start gap-4 sm:gap-8">
-                        {renderSessionColumn(firstSession, 0, true)}
+                        <div className={otherSessions.length > 0 ? "shrink-0 pr-4 sm:pr-6 border-r border-white/10" : "shrink-0"}>
+                            {renderSessionColumn(firstSession, 0, true)}
+                        </div>
                         {otherSessions.length > 0 && (
                             <div className="flex-1 min-w-0 flex overflow-x-auto gap-4 sm:gap-8 pb-4 custom-scrollbar snap-x">
                                 {otherSessions.map((group, idx) => renderSessionColumn(group, idx + 1, false))}
