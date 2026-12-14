@@ -39,10 +39,12 @@ const fallbackGetBMIInfo = (imc: number) => {
     return { category: "Obesidad III", color: "#ef4444", index: 5, min: 40, max: 50 };
 };
 
-export function BMIGauge() {
+export function BMIGauge({ patientId }: { patientId?: string } = {}) {
     const [imcData, setImcData] = useState<any>(null);
     const [loading, setLoading] = useState(true);
     const [shouldAnimate, setShouldAnimate] = useState(false);
+    const [activePatientId, setActivePatientId] = useState<string | null>(patientId || null);
+    const [consumesCreatine, setConsumesCreatine] = useState<boolean>(false);
 
     useEffect(() => {
         if (!loading) {
@@ -57,19 +59,43 @@ export function BMIGauge() {
 
     const fetchBMI = useCallback(async () => {
         try {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) return;
+            let pData: any = null;
+            if (patientId) {
+                const { data } = await supabase
+                    .from("patients")
+                    .select("*")
+                    .eq("id", patientId)
+                    .single();
+                pData = data;
+            } else {
+                const { data: { user } } = await supabase.auth.getUser();
+                if (!user) return;
 
-            const { data: profile } = await supabase.from("profiles").select("id").eq("user_id", user.id).single();
-            if (!profile) return;
+                const { data: profile } = await supabase.from("profiles").select("id").eq("user_id", user.id).single();
+                if (!profile) return;
 
-            const { data: pData } = await supabase
-                .from("patients")
-                .select("*")
-                .eq("profile_id", profile.id)
-                .single();
+                const { data } = await supabase
+                    .from("patients")
+                    .select("*")
+                    .eq("profile_id", profile.id)
+                    .single();
+                pData = data;
+            }
 
             if (!pData) return;
+            setActivePatientId(pData.id);
+
+            const storageKey = `nuysa_creatine_${pData.id}`;
+            let initialCreatine = false;
+            if (typeof pData.consumes_creatine === "boolean") {
+                initialCreatine = pData.consumes_creatine;
+                if (typeof window !== "undefined") {
+                    window.localStorage.setItem(storageKey, String(initialCreatine));
+                }
+            } else if (typeof window !== "undefined") {
+                initialCreatine = window.localStorage.getItem(storageKey) === "true";
+            }
+            setConsumesCreatine(initialCreatine);
 
             const { data: wData } = await supabase
                 .from("weight_records")
@@ -272,14 +298,14 @@ export function BMIGauge() {
         } finally {
             setLoading(false);
         }
-    }, [supabase]);
+    }, [supabase, patientId]);
 
     useEffect(() => {
         fetchBMI();
 
         // 1. Supabase Realtime
         const channel = supabase
-            .channel('patient_bmi_realtime')
+            .channel(`patient_bmi_realtime_${patientId || 'self'}`)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'patients' }, () => {
                 console.log("Realtime: Patient basic info changed, refreshing BMI...");
                 fetchBMI();
@@ -298,7 +324,34 @@ export function BMIGauge() {
             supabase.removeChannel(channel);
             globalSync.close();
         };
-    }, [fetchBMI, supabase]);
+    }, [fetchBMI, supabase, patientId]);
+
+    const handleToggleCreatine = async () => {
+        const nextVal = !consumesCreatine;
+        setConsumesCreatine(nextVal);
+        const targetId = activePatientId || patientId;
+        if (!targetId) return;
+
+        if (typeof window !== "undefined") {
+            window.localStorage.setItem(`nuysa_creatine_${targetId}`, String(nextVal));
+        }
+
+        try {
+            const { error } = await supabase
+                .from("patients")
+                .update({ consumes_creatine: nextVal })
+                .eq("id", targetId);
+            if (error) {
+                console.warn("Persistencia remota consumes_creatine no disponible aún (usando localStorage):", error.message);
+            } else if (typeof BroadcastChannel !== "undefined") {
+                const bc = new BroadcastChannel('nutrigo_global_sync');
+                bc.postMessage('sync');
+                bc.close();
+            }
+        } catch (err) {
+            console.warn("Error guardando consumes_creatine en Supabase:", err);
+        }
+    };
 
     const { currentIMC, currentWeight, initialWeight, goalWeight, targetWeight, info, showWeight, hydrationMl } = imcData || {
         currentIMC: 0,
@@ -318,9 +371,10 @@ export function BMIGauge() {
         { value: 1 - progress, color: "transparent" }
     ];
 
-    const hydrationLiters = hydrationMl > 0 ? (hydrationMl / 1000).toFixed(1) : "--";
-    const bottles500 = hydrationMl > 0 ? Math.round(hydrationMl / 500) : 0;
-    const glasses250 = hydrationMl > 0 ? Math.round(hydrationMl / 250) : 0;
+    const effectiveHydrationMl = hydrationMl > 0 ? hydrationMl + (consumesCreatine ? 500 : 0) : 0;
+    const hydrationLiters = effectiveHydrationMl > 0 ? (effectiveHydrationMl / 1000).toFixed(1) : "--";
+    const bottles500 = effectiveHydrationMl > 0 ? Math.round(effectiveHydrationMl / 500) : 0;
+    const glasses250 = effectiveHydrationMl > 0 ? Math.round(effectiveHydrationMl / 250) : 0;
 
     return (
         <div className="relative min-h-[500px] col-span-1 lg:col-span-2">
@@ -467,9 +521,47 @@ export function BMIGauge() {
                                 {/* Hydration Card */}
                                 <div className="p-6 bg-nutri-base/40 border border-sky-500/20 rounded-[2.5rem] shadow-lg relative overflow-hidden group">
                                     <div className="absolute top-0 left-0 w-1.5 h-full bg-sky-400" />
-                                    <div className="flex items-center gap-2 text-white font-tech font-black text-xs uppercase tracking-widest mb-4">
-                                        <Droplets className="h-5 w-5 text-sky-400" />
-                                        <span>Hidratación Diaria</span>
+                                    <div className="flex items-center justify-between gap-3 mb-4 flex-wrap">
+                                        <div className="flex items-center gap-2 text-white font-tech font-black text-xs uppercase tracking-widest">
+                                            <Droplets className="h-5 w-5 text-sky-400" />
+                                            <span>Hidratación Diaria</span>
+                                        </div>
+                                        <div className="flex items-center gap-2.5 ml-auto">
+                                            <span className="text-[10px] font-black uppercase tracking-wider text-slate-300">
+                                                Consume creatina
+                                            </span>
+                                            <button
+                                                type="button"
+                                                role="switch"
+                                                aria-checked={consumesCreatine}
+                                                aria-label="Consume creatina"
+                                                onClick={handleToggleCreatine}
+                                                className={cn(
+                                                    "relative inline-flex h-6 w-14 shrink-0 cursor-pointer items-center rounded-full border transition-colors duration-200 focus:outline-none focus:ring-2 focus:ring-sky-400/40",
+                                                    consumesCreatine
+                                                        ? "bg-sky-500 border-sky-400/50"
+                                                        : "bg-slate-800 border-white/10"
+                                                )}
+                                            >
+                                                <span
+                                                    className={cn(
+                                                        "text-[9px] font-black uppercase tracking-tight transition-all duration-200 select-none",
+                                                        consumesCreatine
+                                                            ? "text-white pl-2 pr-6"
+                                                            : "text-slate-400 pl-6 pr-2"
+                                                    )}
+                                                >
+                                                    {consumesCreatine ? "SÍ" : "NO"}
+                                                </span>
+                                                <span
+                                                    className={cn(
+                                                        "pointer-events-none absolute top-0.5 rounded-full bg-white shadow transition-transform duration-200",
+                                                        consumesCreatine ? "translate-x-8" : "translate-x-0.5"
+                                                    )}
+                                                    style={{ width: "18px", height: "18px" }}
+                                                />
+                                            </button>
+                                        </div>
                                     </div>
                                     <div className="p-4 bg-white/5 rounded-2xl border border-white/5 flex items-center gap-4">
                                         <div className="h-14 w-14 rounded-2xl bg-sky-500/10 border border-sky-400/20 flex items-center justify-center shrink-0">
@@ -488,13 +580,18 @@ export function BMIGauge() {
                                                 <span className="text-xs font-bold uppercase tracking-wider text-sky-400">
                                                     / día
                                                 </span>
-                                                {hydrationMl > 0 && (
+                                                {effectiveHydrationMl > 0 && (
                                                     <span className="text-xs text-slate-400 font-semibold">
-                                                        ({hydrationMl} ml)
+                                                        ({effectiveHydrationMl} ml)
+                                                    </span>
+                                                )}
+                                                {consumesCreatine && effectiveHydrationMl > 0 && (
+                                                    <span className="text-[10px] font-black uppercase tracking-wider text-sky-300 bg-sky-500/15 border border-sky-400/25 px-2 py-0.5 rounded-full">
+                                                        +500 ml creatina
                                                     </span>
                                                 )}
                                             </div>
-                                            {hydrationMl > 0 ? (
+                                            {effectiveHydrationMl > 0 ? (
                                                 <p className="text-xs sm:text-[13px] text-slate-300 leading-snug font-medium">
                                                     <GlassWater className="h-3.5 w-3.5 text-sky-400 inline mr-1.5 -mt-0.5" />
                                                     Equivalente a <span className="text-white font-bold">{bottles500}</span> {bottles500 === 1 ? "botella personal" : "botellas personales"} de 500 ml o <span className="text-white font-bold">{glasses250}</span> {glasses250 === 1 ? "vaso normal" : "vasos normales"} de 250 ml

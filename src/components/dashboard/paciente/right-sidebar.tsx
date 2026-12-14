@@ -465,9 +465,9 @@ function NextAppointment({ patientId, profileId, version }: { patientId?: string
     );
 }
 
-export function RightSidebar() {
+export function RightSidebar({ patientId: propPatientId, inModal = false }: { patientId?: string; inModal?: boolean } = {}) {
     const [selectedDate, setSelectedDate] = useState(new Date());
-    const [patientId, setPatientId] = useState<string>();
+    const [patientId, setPatientId] = useState<string | undefined>(propPatientId);
     const [profileId, setProfileId] = useState<string>();
     const [planType, setPlanType] = useState<string>();
     const [version, setVersion] = useState(0);
@@ -475,6 +475,16 @@ export function RightSidebar() {
 
     useEffect(() => {
         async function getPatient() {
+            if (propPatientId) {
+                const { data: patient } = await supabase.from("patients").select("id, profile_id, plan_type").eq("id", propPatientId).single();
+                if (patient) {
+                    setProfileId(patient.profile_id);
+                    setPatientId(patient.id);
+                    setPlanType(patient.plan_type);
+                    setVersion(v => v + 1);
+                }
+                return;
+            }
             const { data: { user } } = await supabase.auth.getUser();
             if (!user) return;
             const { data: profile } = await supabase.from("profiles").select("id").eq("user_id", user.id).single();
@@ -492,7 +502,7 @@ export function RightSidebar() {
 
         // Realtime sync for the whole sidebar
         const channel = supabase
-            .channel('patient_sidebar_realtime')
+            .channel(`patient_sidebar_realtime_${propPatientId || 'self'}`)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'patients' }, () => getPatient())
             .on('postgres_changes', { event: '*', schema: 'public', table: 'meals' }, () => getPatient())
             .on('postgres_changes', { event: '*', schema: 'public', table: 'appointments' }, () => getPatient())
@@ -506,10 +516,10 @@ export function RightSidebar() {
             supabase.removeChannel(channel);
             bc.close();
         };
-    }, []);
+    }, [propPatientId]);
 
     return (
-        <div className="space-y-4 sticky top-24 h-[calc(100vh-7rem)] overflow-y-auto pr-2 custom-scrollbar">
+        <div className={inModal ? "space-y-4" : "space-y-4 sticky top-24 h-[calc(100vh-7rem)] overflow-y-auto pr-2 custom-scrollbar"}>
             <MiniCalendar selectedDate={selectedDate} onDateSelect={setSelectedDate} />
             <NextAppointment patientId={patientId} profileId={profileId} version={version} />
             <MealsTimeline date={selectedDate} patientId={patientId} planType={planType} version={version} />

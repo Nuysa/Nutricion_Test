@@ -34,7 +34,7 @@ const ICON_MAP: Record<string, any> = {
     Heart
 };
 
-export function HealthStats() {
+export function HealthStats({ patientId }: { patientId?: string } = {}) {
     const [stats, setStats] = useState<any[]>([]);
     const [loading, setLoading] = useState(true);
     const [shouldAnimate, setShouldAnimate] = useState(false);
@@ -44,7 +44,8 @@ export function HealthStats() {
     useEffect(() => {
         fetchHealthStats();
 
-        const recordsChannel = supabase.channel("realtime-health-records")
+        const channelSuffix = patientId || 'self';
+        const recordsChannel = supabase.channel(`realtime-health-records-${channelSuffix}`)
             .on(
                 "postgres_changes",
                 { event: "*", schema: "public", table: "weight_records" },
@@ -52,7 +53,7 @@ export function HealthStats() {
             )
             .subscribe();
 
-        const configChannel = supabase.channel("realtime-config-sync")
+        const configChannel = supabase.channel(`realtime-config-sync-${channelSuffix}`)
             .on(
                 "postgres_changes",
                 { event: "*", schema: "public", table: "card_slots_config" },
@@ -68,7 +69,7 @@ export function HealthStats() {
             supabase.removeChannel(configChannel);
             globalSync.close();
         };
-    }, []);
+    }, [patientId]);
 
     useEffect(() => {
         if (!loading) {
@@ -81,21 +82,30 @@ export function HealthStats() {
 
     async function fetchHealthStats() {
         try {
-            const { data: { user } } = await supabase.auth.getUser();
-            if (!user) {
-                setLoading(false);
-                return;
-            }
-
-            const { data: profile } = await supabase.from("profiles").select("id, role").eq("user_id", user.id).maybeSingle();
             let patientData = null;
-            if (profile) {
+            if (patientId) {
                 const { data: pData } = await supabase
                     .from("patients")
                     .select("*")
-                    .eq("profile_id", profile.id)
+                    .eq("id", patientId)
                     .maybeSingle();
                 patientData = pData;
+            } else {
+                const { data: { user } } = await supabase.auth.getUser();
+                if (!user) {
+                    setLoading(false);
+                    return;
+                }
+
+                const { data: profile } = await supabase.from("profiles").select("id, role").eq("user_id", user.id).maybeSingle();
+                if (profile) {
+                    const { data: pData } = await supabase
+                        .from("patients")
+                        .select("*")
+                        .eq("profile_id", profile.id)
+                        .maybeSingle();
+                    patientData = pData;
+                }
             }
 
             const [slotsRes, recordsRes, varsRes] = await Promise.all([

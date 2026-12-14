@@ -25,7 +25,11 @@ import { EditConsultationModal } from "@/components/dashboard/nutricionista/Edit
 import { MedicalHistoryModal } from "@/components/dashboard/nutricionista/MedicalHistoryModal";
 import { PatientHistoryCharts } from "@/components/dashboard/paciente/PatientHistoryCharts";
 import { PhotoHistoryCarousel } from "@/components/dashboard/shared/photo-history-carousel";
-import { History, Camera } from "lucide-react";
+import { HealthStats } from "@/components/dashboard/paciente/health-stats";
+import { BMIGauge } from "@/components/dashboard/paciente/bmi-gauge";
+import { SubscriptionInfo } from "@/components/dashboard/paciente/subscription-info";
+import { RightSidebar } from "@/components/dashboard/paciente/right-sidebar";
+import { History, Camera, LayoutDashboard } from "lucide-react";
 import {
     Tooltip,
     TooltipContent,
@@ -65,6 +69,7 @@ export default function PatientDetailPage() {
     const [isAddingMode, setIsAddingMode] = useState(false);
     const [editValues, setEditValues] = useState<any>({});
     const [showChartsDialog, setShowChartsDialog] = useState(false);
+    const [showSummaryDialog, setShowSummaryDialog] = useState(false);
     const [extraData, setExtraData] = useState<Record<string, any>>({});
     const [todayAppointment, setTodayAppointment] = useState<any>(null);
     const [pendingAppointments, setPendingAppointments] = useState<any[]>([]);
@@ -967,6 +972,13 @@ export default function PatientDetailPage() {
                     >
                         <History className="h-3.5 w-3.5 mr-2" /> Ver Registro
                     </Button>
+                    <Button
+                        onClick={() => setShowSummaryDialog(true)}
+                        variant="ghost"
+                        className="h-10 sm:h-auto px-4 py-3 rounded-xl border border-white/5 bg-white/5 text-[9px] sm:text-[10px] font-black uppercase text-slate-400 hover:text-nutri-brand transition-all tracking-widest w-full sm:w-auto sm:ml-2"
+                    >
+                        <LayoutDashboard className="h-3.5 w-3.5 mr-2" /> Resumen
+                    </Button>
                 </TabsList>
                 <TabsContent value="historial">
                     {isAddingMode && editingId === "new" && (
@@ -1235,6 +1247,49 @@ export default function PatientDetailPage() {
                     </div>
                 </DialogContent>
             </Dialog>
+
+            {/* Modal Resumen del Paciente */}
+            <Dialog open={showSummaryDialog} onOpenChange={setShowSummaryDialog}>
+                <DialogContent className="w-[95vw] max-w-7xl h-[95vh] sm:h-[88vh] p-0 rounded-3xl sm:rounded-[3rem] border-white/10 shadow-2xl bg-[#0B1120] overflow-hidden flex flex-col">
+                    <DialogHeader className="p-8 pb-4 border-b border-white/5 shrink-0 relative">
+                        <div className="flex justify-between items-start">
+                            <div>
+                                <DialogTitle className="text-xl sm:text-2xl font-black text-white tracking-tight uppercase flex items-center gap-3">
+                                    <LayoutDashboard className="h-5 w-5 sm:h-6 sm:w-6 text-nutri-brand" /> Resumen del <span className="text-nutri-brand">Paciente</span>
+                                </DialogTitle>
+                                <DialogDescription className="text-[10px] sm:text-xs font-medium text-slate-500 italic">
+                                    Dashboard resumen de {patient.name}.
+                                </DialogDescription>
+                            </div>
+                            <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => setShowSummaryDialog(false)}
+                                className="rounded-xl hover:bg-white/10 text-slate-500 hover:text-white"
+                            >
+                                <X className="h-5 w-5" />
+                            </Button>
+                        </div>
+                    </DialogHeader>
+                    <div className="flex-1 overflow-y-auto p-4 sm:p-8 no-scrollbar">
+                        {showSummaryDialog && (
+                            <div className="flex flex-col xl:flex-row gap-6">
+                                <div className="flex-1 min-w-0 space-y-6">
+                                    <HealthStats patientId={patientId} />
+                                    <BMIGauge patientId={patientId} />
+                                    <div className="grid grid-cols-1 gap-6">
+                                        <SubscriptionInfo patientId={patientId} />
+                                    </div>
+                                </div>
+                                <div className="w-full xl:w-80 flex-shrink-0">
+                                    <RightSidebar patientId={patientId} inModal />
+                                </div>
+                            </div>
+                        )}
+                    </div>
+                </DialogContent>
+            </Dialog>
+
             {/* Modal Editar Consulta */}
             <EditConsultationModal
                 isOpen={isAddingMode && editingId !== 'new' && editingId !== null}

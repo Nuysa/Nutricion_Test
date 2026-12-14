@@ -8,7 +8,7 @@ import Link from "next/link";
 import { createClient } from "@/lib/supabase/client";
 import { cn } from "@/lib/utils";
 
-export function SubscriptionInfo() {
+export function SubscriptionInfo({ patientId }: { patientId?: string } = {}) {
     const supabase = createClient();
     const [planData, setPlanData] = useState<{
         name: string;
@@ -26,29 +26,45 @@ export function SubscriptionInfo() {
         const fetchPlan = async () => {
             setLoading(true);
             try {
-                const { data: { user } } = await supabase.auth.getUser();
-                if (!user) return;
+                let targetPatientId = "";
+                let targetProfileId = "";
 
-                const { data: profile } = await supabase
-                    .from('profiles')
-                    .select('id')
-                    .eq('user_id', user.id)
-                    .single();
+                if (patientId) {
+                    const { data: patient } = await supabase
+                        .from('patients')
+                        .select('id, profile_id')
+                        .eq('id', patientId)
+                        .single();
+                    if (!patient) return;
+                    targetPatientId = patient.id;
+                    targetProfileId = patient.profile_id;
+                } else {
+                    const { data: { user } } = await supabase.auth.getUser();
+                    if (!user) return;
 
-                if (!profile) return;
+                    const { data: profile } = await supabase
+                        .from('profiles')
+                        .select('id')
+                        .eq('user_id', user.id)
+                        .single();
 
-                const { data: patient } = await supabase
-                    .from('patients')
-                    .select('id')
-                    .eq('profile_id', profile.id)
-                    .single();
+                    if (!profile) return;
 
-                if (!patient) return;
+                    const { data: patient } = await supabase
+                        .from('patients')
+                        .select('id')
+                        .eq('profile_id', profile.id)
+                        .single();
+
+                    if (!patient) return;
+                    targetPatientId = patient.id;
+                    targetProfileId = profile.id;
+                }
 
                 const { data: sub } = await supabase
                     .from('subscriptions')
                     .select('*, plan:subscription_plans(*)')
-                    .eq('patient_id', profile.id)
+                    .eq('patient_id', targetProfileId)
                     .eq('status', 'activa')
                     .order('created_at', { ascending: false })
                     .limit(1)
@@ -87,7 +103,7 @@ export function SubscriptionInfo() {
                 const { count: totalSubs } = await supabase
                     .from('subscriptions')
                     .select('*', { count: 'exact', head: true })
-                    .eq('patient_id', profile.id);
+                    .eq('patient_id', targetProfileId);
 
                 setSubscriptionsCount(totalSubs || 0);
 
@@ -95,7 +111,7 @@ export function SubscriptionInfo() {
                 let mQuery = supabase
                     .from('weight_records')
                     .select('*', { count: 'exact', head: true })
-                    .eq('patient_id', patient.id);
+                    .eq('patient_id', targetPatientId);
 
                 if (subStartDate) {
                     mQuery = mQuery.gte('created_at', subStartDate);
@@ -117,7 +133,7 @@ export function SubscriptionInfo() {
 
         // 1. Supabase Realtime
         const channel = supabase
-            .channel('patient_subscription_realtime')
+            .channel(`patient_subscription_realtime_${patientId || 'self'}`)
             .on('postgres_changes', { event: '*', schema: 'public', table: 'subscriptions' }, () => {
                 console.log("Realtime: Subscription changed, refreshing...");
                 fetchPlan();
@@ -139,7 +155,7 @@ export function SubscriptionInfo() {
             supabase.removeChannel(channel);
             bc.close();
         };
-    }, []);
+    }, [patientId]);
 
     if (loading) return <Card className="h-64 animate-pulse bg-white/5 border border-white/10 rounded-[2.5rem]" />;
     if (!planData) return null;
