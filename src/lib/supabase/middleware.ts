@@ -34,7 +34,10 @@ export async function updateSession(request: NextRequest) {
     const pathname = originalPathname.replace(/\/+/g, '/');
 
     // Public paths that don't require authentication
-    const publicPaths = ["/login", "/register", "/", "/pending-approval", "/renew-password", "/manifest.json", "/sw.js"];
+    const publicPaths = [
+        "/login", "/register", "/", "/pending-approval", "/renew-password", "/manifest.json", "/sw.js",
+        ...(process.env.NODE_ENV === "development" ? ["/dev-preview"] : [])
+    ];
     const isPublicPath = publicPaths.some(
         (p) => pathname === p || pathname.startsWith("/api/auth")
     );

@@ -5,6 +5,7 @@ import { Card } from "@/components/ui/card";
 import { ArrowRight, Info, Activity, Droplets, GlassWater } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useFormulaEngine } from "@/hooks/useFormulaEngine";
+import { VariablesService } from "@/lib/variables-service";
 
 const bmiData = [
     { name: "Bajo Peso", value: 18.5, color: "#3b82f6" }, // Blue
@@ -39,12 +40,12 @@ const fallbackGetBMIInfo = (imc: number) => {
     return { category: "Obesidad III", color: "#ef4444", index: 5, min: 40, max: 50 };
 };
 
-export function BMIGauge({ patientId }: { patientId?: string } = {}) {
-    const [imcData, setImcData] = useState<any>(null);
-    const [loading, setLoading] = useState(true);
-    const [shouldAnimate, setShouldAnimate] = useState(false);
+export function BMIGauge({ patientId, previewData }: { patientId?: string; previewData?: any } = {}) {
+    const [imcData, setImcData] = useState<any>(previewData || null);
+    const [loading, setLoading] = useState(!previewData);
+    const [shouldAnimate, setShouldAnimate] = useState(Boolean(previewData));
     const [activePatientId, setActivePatientId] = useState<string | null>(patientId || null);
-    const [consumesCreatine, setConsumesCreatine] = useState<boolean>(false);
+    const [consumesCreatine, setConsumesCreatine] = useState<boolean>(Boolean(previewData?.consumesCreatine));
 
     useEffect(() => {
         if (!loading) {
@@ -139,14 +140,31 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
                 recommendationsValue = "Bienvenido a tu plan de nutrición.";
             }
 
-            const { data: clinicalVars } = await supabase
-                .from("clinical_variables")
-                .select("id, code, variable_logic(id, type, condition_name, variable_ranges(*), tokens)")
-                .in("code", ["DIAGNOSTICO_IMC", "PESO_IDEAL", "HIDRATACION"]);
+            const [{ data: medHist }, allVars] = await Promise.all([
+                supabase
+                    .from("patient_medical_histories")
+                    .select("nutritional_goal")
+                    .eq("patient_id", pData.id)
+                    .order("updated_at", { ascending: false })
+                    .limit(1)
+                    .maybeSingle(),
+                VariablesService.getVariables().catch(() => [])
+            ]);
 
-            const diagVar = clinicalVars?.find(v => v.code === "DIAGNOSTICO_IMC");
-            const pesoIdealVar = clinicalVars?.find(v => v.code === "PESO_IDEAL");
-            const hidratacionVar = clinicalVars?.find(v => v.code === "HIDRATACION");
+            const nutritionalGoal: string = medHist?.nutritional_goal || "";
+            const normalizedGoal = nutritionalGoal
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .toLowerCase();
+            const goalMode: "superavit" | "deficit" =
+                normalizedGoal.includes("aumento de la masa muscular") ||
+                normalizedGoal.includes("aumento de masa muscular")
+                    ? "superavit"
+                    : "deficit";
+
+            const diagVar = allVars.find((v: any) => v.code === "DIAGNOSTICO_IMC");
+            const pesoIdealVar = allVars.find((v: any) => v.code === "PESO_IDEAL");
+            const hidratacionVar = allVars.find((v: any) => v.code === "HIDRATACION");
 
             let age = 0;
             if (pData.date_of_birth) {
@@ -162,9 +180,98 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
                 }
             }
 
+            let parsedExtra: Record<string, any> = {};
+            if (latestRecord?.extra_data) {
+                if (typeof latestRecord.extra_data === "string") {
+                    try { parsedExtra = JSON.parse(latestRecord.extra_data); } catch { parsedExtra = {}; }
+                } else {
+                    parsedExtra = latestRecord.extra_data;
+                }
+            }
+            const normalizedExtra: Record<string, any> = {};
+            Object.keys(parsedExtra).forEach((k) => {
+                normalizedExtra[k.toUpperCase()] = parsedExtra[k];
+            });
+
+            const commonInputs: Record<string, any> = {
+                ...normalizedExtra,
+                PESO_BASE: pData.current_weight != null ? Number(pData.current_weight) : 0,
+                TALLA_BASE: h || 0,
+                EDAD: age,
+                GENERO_V: pData.gender === "masculino" || pData.gender === "M" ? 1 : (pData.gender === "femenino" || pData.gender === "F" ? 2 : 0),
+                PESO: weightValue,
+                PESO_ACTUAL: weightValue,
+                TALLA: h,
+                TALLA_CM: h,
+                CINTURA: Number(latestRecord?.waist_circumference_cm || normalizedExtra["CINTURA"] || 0),
+                GRASA: Number(latestRecord?.body_fat_percentage || normalizedExtra["GRASA"] || 0),
+                IMC: imcValue
+            };
+
+            for (let pass = 0; pass < 3; pass++) {
+                allVars.forEach((v: any) => {
+                    if (v.is_calculated) {
+                        const calc = calculate(v, { gender: pData.gender || "otro", age, inputs: commonInputs });
+                        const key = (v.code || v.id || v.name || "").toUpperCase();
+                        if (key && calc && typeof calc.result === "number" && !isNaN(calc.result)) {
+                            commonInputs[key] = calc.result;
+                        }
+                    }
+                });
+            }
+
+            const resolveGoalValue = (exactCodes: string[], nameKeywords: string[]): number | null => {
+                const normalizeTxt = (s: string) =>
+                    (s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+                const upperCodes = exactCodes.map(c => c.toUpperCase());
+                const targetVar =
+                    allVars.find((v: any) => upperCodes.includes((v.code || "").toUpperCase())) ||
+                    allVars.find((v: any) => {
+                        const n = normalizeTxt(v.name || "");
+                        return nameKeywords.every(kw => n.includes(kw));
+                    });
+
+                const candidates = [...upperCodes];
+                if (targetVar?.code) candidates.unshift(String(targetVar.code).toUpperCase());
+
+                for (const code of candidates) {
+                    const rawExtra = normalizedExtra[code];
+                    if (rawExtra !== undefined && rawExtra !== null && rawExtra !== "") {
+                        const n = parseFloat(String(rawExtra).replace(",", "."));
+                        if (Number.isFinite(n) && n > 0) return n;
+                    }
+                }
+
+                for (const code of candidates) {
+                    const computed = commonInputs[code];
+                    if (typeof computed === "number" && Number.isFinite(computed) && computed > 0) {
+                        return computed;
+                    }
+                }
+
+                if (targetVar) {
+                    const calc = calculate(targetVar, { gender: pData.gender || "otro", age, inputs: commonInputs });
+                    if (calc && typeof calc.result === "number" && Number.isFinite(calc.result) && calc.result > 0) {
+                        return calc.result;
+                    }
+                }
+                return null;
+            };
+
+            const waistGoal = goalMode === "superavit"
+                ? resolveGoalValue(["CINTURA_META_SUPERAVIT"], ["cintura", "superavit"])
+                : resolveGoalValue(["CINTURA_META_DEFICIT"], ["cintura", "deficit"]);
+            const fatGoal = goalMode === "superavit"
+                ? resolveGoalValue(["GRASA_-_YUHASZ_(%)_SUPERAVIT"], ["grasa", "yuhasz", "superavit"])
+                : resolveGoalValue(["GRASA_-_YUHASZ_(%)_DEFICIT"], ["grasa", "yuhasz", "deficit"]);
+            const muscleGoal = goalMode === "superavit"
+                ? resolveGoalValue(["MUSCULO_-_LEE_(%)_SUPERAVIT"], ["musculo", "lee", "superavit"])
+                : resolveGoalValue(["MUSCULO_-_LEE_(%)_DEFICIT"], ["musculo", "lee", "deficit"]);
+
             let hydrationRawVal = 0;
             const extraHydration = parseFloat(
-                String(latestRecord?.extra_data?.['HIDRATACION'] ?? latestRecord?.extra_data?.['hidratacion'] ?? "0").replace(',', '.')
+                String(normalizedExtra["HIDRATACION"] ?? "0").replace(',', '.')
             );
             if (!isNaN(extraHydration) && extraHydration > 0) {
                 hydrationRawVal = extraHydration;
@@ -172,15 +279,7 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
                 const calc = calculate(hidratacionVar as any, {
                     gender: pData.gender,
                     age,
-                    inputs: {
-                        ...(latestRecord?.extra_data || {}),
-                        PESO: weightValue,
-                        PESO_ACTUAL: weightValue,
-                        TALLA: h,
-                        TALLA_CM: h,
-                        IMC: imcValue,
-                        EDAD: age
-                    }
+                    inputs: commonInputs
                 });
                 if (calc && !isNaN(calc.result) && calc.result > 0) {
                     hydrationRawVal = calc.result;
@@ -290,7 +389,12 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
                 findings: findingsValue,
                 recommendations: recommendationsValue,
                 showWeight: pData.show_weight !== false,
-                hydrationMl
+                hydrationMl,
+                nutritionalGoal,
+                goalMode,
+                waistGoal,
+                fatGoal,
+                muscleGoal
             });
 
         } catch (err) {
@@ -301,6 +405,13 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
     }, [supabase, patientId]);
 
     useEffect(() => {
+        if (previewData) {
+            setImcData(previewData);
+            setLoading(false);
+            setShouldAnimate(true);
+            setConsumesCreatine(Boolean(previewData.consumesCreatine));
+            return;
+        }
         fetchBMI();
 
         // 1. Supabase Realtime
@@ -314,6 +425,9 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
                 console.log("Realtime: Weight records changed, refreshing BMI...");
                 fetchBMI();
             })
+            .on('postgres_changes', { event: '*', schema: 'public', table: 'patient_medical_histories' }, () => {
+                fetchBMI();
+            })
             .subscribe();
 
         // 2. Local Sync
@@ -324,11 +438,12 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
             supabase.removeChannel(channel);
             globalSync.close();
         };
-    }, [fetchBMI, supabase, patientId]);
+    }, [fetchBMI, supabase, patientId, previewData]);
 
     const handleToggleCreatine = async () => {
         const nextVal = !consumesCreatine;
         setConsumesCreatine(nextVal);
+        if (previewData) return;
         const targetId = activePatientId || patientId;
         if (!targetId) return;
 
@@ -353,7 +468,21 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
         }
     };
 
-    const { currentIMC, currentWeight, initialWeight, goalWeight, targetWeight, info, showWeight, hydrationMl } = imcData || {
+    const {
+        currentIMC,
+        currentWeight,
+        initialWeight,
+        goalWeight,
+        targetWeight,
+        info,
+        showWeight,
+        hydrationMl,
+        nutritionalGoal,
+        goalMode,
+        waistGoal,
+        fatGoal,
+        muscleGoal
+    } = imcData || {
         currentIMC: 0,
         currentWeight: 0,
         initialWeight: 0,
@@ -361,7 +490,12 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
         targetWeight: 0,
         info: fallbackGetBMIInfo(0),
         showWeight: true,
-        hydrationMl: 0
+        hydrationMl: 0,
+        nutritionalGoal: "",
+        goalMode: "deficit" as "deficit" | "superavit",
+        waistGoal: null as number | null,
+        fatGoal: null as number | null,
+        muscleGoal: null as number | null
     };
     const progress = Math.min(Math.max((currentIMC - info.min) / (info.max - info.min), 0), 1);
     const progressPercent = Math.round(progress * 100);
@@ -488,31 +622,79 @@ export function BMIGauge({ patientId }: { patientId?: string } = {}) {
                                 </div>
                             </div>
 
-                            {showWeight && (
-                                <div className="grid grid-cols-3 gap-4 w-full bg-nutri-base/50 border border-white/5 p-5 rounded-3xl mt-4">
-                                    <div className="col-span-2 flex flex-col gap-0.5">
-                                        <p className="text-[14px] uppercase font-bold text-slate-500 tracking-wider">Peso Actual</p>
-                                        <p className="text-xl font-tech font-black text-white tracking-tight">{currentWeight.toFixed(1)} <span className="text-xl font-semibold text-slate-500">kg</span></p>
+                            <div className="grid grid-cols-3 gap-4 w-full bg-nutri-base/50 border border-white/5 p-5 rounded-3xl mt-4">
+                                {showWeight && (
+                                    <>
+                                        <div className="col-span-2 flex flex-col gap-0.5">
+                                            <p className="text-[14px] uppercase font-bold text-slate-500 tracking-wider">Peso Actual</p>
+                                            <p className="text-xl font-tech font-black text-white tracking-tight">{currentWeight.toFixed(1)} <span className="text-xl font-semibold text-slate-500">kg</span></p>
+                                        </div>
+                                        <div className="flex flex-col gap-0.5 text-right">
+                                            <p className="text-[14px] uppercase font-bold text-slate-500 tracking-wider">Estado</p>
+                                            <p className="text-lg font-tech font-black tracking-tight"
+                                                style={{ color: info.color }}>{info.category}</p>
+                                        </div>
+                                        <div className="border-t border-white/5 pt-3">
+                                            <p className="text-[14px] font-bold text-slate-500 uppercase">Peso Inicial</p>
+                                            <p className="text-xl font-tech font-bold text-white tracking-tight">{initialWeight.toFixed(1)} kg</p>
+                                        </div>
+                                        <div className="border-t border-white/5 pt-3 text-center">
+                                            <p className="text-[14px] font-bold text-slate-500 uppercase">Peso Objetivo</p>
+                                            <p className="text-xl font-tech font-bold text-white tracking-tight">{targetWeight.toFixed(1)} kg</p>
+                                        </div>
+                                        <div className="border-t border-white/5 pt-3 text-right">
+                                            <p className="text-[14px] font-bold text-slate-500 uppercase">Peso Meta</p>
+                                            <p className="text-xl font-tech font-bold text-nutri-brand tracking-tight">{goalWeight.toFixed(1)} kg</p>
+                                        </div>
+                                    </>
+                                )}
+
+                                {/* Objetivo Nutricional Seleccionado */}
+                                <div className={cn("col-span-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2", showWeight && "border-t border-white/5 pt-3")}>
+                                    <div className="min-w-0">
+                                        <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">Objetivo Nutricional</p>
+                                        <p className="text-xs sm:text-sm font-semibold text-slate-200 leading-snug mt-0.5">
+                                            {nutritionalGoal || "No registrado en historia clínica"}
+                                        </p>
                                     </div>
-                                    <div className="flex flex-col gap-0.5 text-right">
-                                        <p className="text-[14px] uppercase font-bold text-slate-500 tracking-wider">Estado</p>
-                                        <p className="text-lg font-tech font-black tracking-tight"
-                                            style={{ color: info.color }}>{info.category}</p>
-                                    </div>
-                                    <div className="border-t border-white/5 pt-3">
-                                        <p className="text-[14px] font-bold text-slate-500 uppercase">Peso Inicial</p>
-                                        <p className="text-xl font-tech font-bold text-white tracking-tight">{initialWeight.toFixed(1)} kg</p>
-                                    </div>
-                                    <div className="border-t border-white/5 pt-3 text-center">
-                                        <p className="text-[14px] font-bold text-slate-500 uppercase">Peso Objetivo</p>
-                                        <p className="text-xl font-tech font-bold text-white tracking-tight">{targetWeight.toFixed(1)} kg</p>
-                                    </div>
-                                    <div className="border-t border-white/5 pt-3 text-right">
-                                        <p className="text-[14px] font-bold text-slate-500 uppercase">Peso Meta</p>
-                                        <p className="text-xl font-tech font-bold text-nutri-brand tracking-tight">{goalWeight.toFixed(1)} kg</p>
-                                    </div>
+                                    <span
+                                        className={cn(
+                                            "inline-flex items-center w-fit shrink-0 text-[10px] font-black uppercase tracking-widest px-2.5 py-1 rounded-full border",
+                                            goalMode === "superavit"
+                                                ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
+                                                : "bg-nutri-brand/15 text-nutri-brand border-nutri-brand/30"
+                                        )}
+                                    >
+                                        Meta: {goalMode === "superavit" ? "Superávit" : "Déficit"}
+                                    </span>
                                 </div>
-                            )}
+
+                                {/* 3 Metas según Déficit o Superávit */}
+                                <div className="border-t border-white/5 pt-3 flex flex-col justify-between gap-1">
+                                    <p className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase leading-tight">
+                                        {goalMode === "superavit" ? "Cintura Meta Superávit" : "Cintura Meta Déficit"}
+                                    </p>
+                                    <p className="text-base sm:text-lg font-tech font-bold text-white tracking-tight">
+                                        {waistGoal !== null ? `${Number(waistGoal.toFixed(2))} cm` : "—"}
+                                    </p>
+                                </div>
+                                <div className="border-t border-white/5 pt-3 text-center flex flex-col justify-between gap-1">
+                                    <p className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase leading-tight">
+                                        Grasa Meta (%)
+                                    </p>
+                                    <p className="text-base sm:text-lg font-tech font-bold text-orange-400 tracking-tight">
+                                        {fatGoal !== null ? `${Number(fatGoal.toFixed(2))}%` : "—"}
+                                    </p>
+                                </div>
+                                <div className="border-t border-white/5 pt-3 text-right flex flex-col justify-between gap-1">
+                                    <p className="text-[11px] sm:text-xs font-bold text-slate-500 uppercase leading-tight">
+                                        Músculo Meta (%)
+                                    </p>
+                                    <p className="text-base sm:text-lg font-tech font-bold text-emerald-400 tracking-tight">
+                                        {muscleGoal !== null ? `${Number(muscleGoal.toFixed(2))}%` : "—"}
+                                    </p>
+                                </div>
+                            </div>
                         </div>
 
                         {/* Right: Recommendations */}
